@@ -1,0 +1,590 @@
+'use client'
+
+import React, { useState } from 'react'
+import { BookOpen, Award, Star, Users } from 'lucide-react'
+import CourseCard from '@/components/CourseCard'
+import CertificateCard from '@/components/CertificateCard'
+import ComparisonTable from '@/components/ComparisonTable'
+import ProgressBar from '@/components/ProgressBar'
+import ChatInterface from '@/components/ChatInterface'
+import HorizontalRow from '@/components/HorizontalRow'
+import PaidCourseCard from '@/components/PaidCourseCard'
+import FreeCourseCard from '@/components/FreeCourseCard'
+import YouTubeChannelCard from '@/components/YouTubeChannelCard'
+import ArticleBookCard from '@/components/ArticleBookCard'
+import InfluencerCard from '@/components/InfluencerCard'
+
+interface UIComponent {
+  component_type: string
+  data: any[]
+}
+
+export default function Home() {
+  const [searchQuery, setSearchQuery] = useState('')
+  const [isSearching, setIsSearching] = useState(false)
+  const [results, setResults] = useState<UIComponent[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [progressMessage, setProgressMessage] = useState('')
+  const [isLoadingContent, setIsLoadingContent] = useState(true)
+
+  // Real data from backend - no simulation
+  const [learningContent, setLearningContent] = useState({
+    paidCourses: [] as any[],
+    freeCourses: [] as any[],
+    youtubeChannels: [] as any[],
+    articlesBooks: [] as any[],
+    influencers: [] as any[]
+  })
+
+  // Load learning content on component mount
+  React.useEffect(() => {
+    const loadLearningContent = async () => {
+      try {
+        const response = await fetch('http://localhost:8001/learning-content')
+        if (response.ok) {
+          const data = await response.json()
+          setLearningContent(data)
+        }
+      } catch (error) {
+        console.error('Error loading learning content:', error)
+      } finally {
+        setIsLoadingContent(false)
+      }
+    }
+    loadLearningContent()
+  }, [])
+
+  const handleSearch = async (query: string) => {
+    if (!query.trim()) return
+    
+    setIsSearching(true)
+    setError(null)
+    setProgress(0)
+    setProgressMessage('Verarbeite deine Anfrage...')
+    setResults([]) // Clear previous results
+
+    try {
+      const response = await fetch(`http://localhost:8001/chat/stream?message=${encodeURIComponent(query)}`)
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+
+      const reader = response.body?.getReader()
+      if (!reader) {
+        throw new Error('No response body')
+      }
+
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || '' // Keep incomplete line in buffer
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6))
+              
+              switch (data.type) {
+                case 'status':
+                  setProgress(data.progress)
+                  setProgressMessage(data.message)
+                  break
+                  
+                case 'courses':
+                  setResults(prev => {
+                    const existing = prev.find(r => r.component_type === 'CourseCard')
+                    if (existing) {
+                      return prev.map(r => 
+                        r.component_type === 'CourseCard' 
+                          ? { ...r, data: [...r.data, ...data.data] }
+                          : r
+                      )
+                    }
+                    return [...prev, { component_type: 'CourseCard', data: data.data }]
+                  })
+                  break
+                  
+                case 'certificates':
+                  setResults(prev => {
+                    const existing = prev.find(r => r.component_type === 'CertificateCard')
+                    if (existing) {
+                      return prev.map(r => 
+                        r.component_type === 'CertificateCard' 
+                          ? { ...r, data: [...r.data, ...data.data] }
+                          : r
+                      )
+                    }
+                    return [...prev, { component_type: 'CertificateCard', data: data.data }]
+                  })
+                  break
+                  
+                case 'books':
+                  setResults(prev => {
+                    const existing = prev.find(r => r.component_type === 'ArticleBookCard')
+                    if (existing) {
+                      return prev.map(r => 
+                        r.component_type === 'ArticleBookCard' 
+                          ? { ...r, data: [...r.data, ...data.data] }
+                          : r
+                      )
+                    }
+                    return [...prev, { component_type: 'ArticleBookCard', data: data.data }]
+                  })
+                  break
+                  
+                case 'influencers':
+                  setResults(prev => {
+                    const existing = prev.find(r => r.component_type === 'InfluencerCard')
+                    if (existing) {
+                      return prev.map(r => 
+                        r.component_type === 'InfluencerCard' 
+                          ? { ...r, data: [...r.data, ...data.data] }
+                          : r
+                      )
+                    }
+                    return [...prev, { component_type: 'InfluencerCard', data: data.data }]
+                  })
+                  break
+                  
+                case 'youtube_channels':
+                  setResults(prev => {
+                    const existing = prev.find(r => r.component_type === 'YouTubeChannelCard')
+                    if (existing) {
+                      return prev.map(r => 
+                        r.component_type === 'YouTubeChannelCard' 
+                          ? { ...r, data: [...r.data, ...data.data] }
+                          : r
+                      )
+                    }
+                    return [...prev, { component_type: 'YouTubeChannelCard', data: data.data }]
+                  })
+                  break
+                  
+                case 'complete':
+                  setProgress(100)
+                  setProgressMessage('Fertig!')
+                  break
+                  
+                case 'error':
+                  setError(data.message)
+                  break
+              }
+            } catch (parseError) {
+              console.error('Error parsing SSE data:', parseError)
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Search error:', error)
+      setError(error instanceof Error ? error.message : 'An error occurred while searching')
+      setResults([])
+    } finally {
+      setIsSearching(false)
+      setProgress(0)
+      setProgressMessage('')
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-secondary-50 via-white to-primary-50">
+      {/* Progress Bar */}
+      <ProgressBar 
+        isVisible={isSearching} 
+        progress={progress} 
+        message={progressMessage} 
+      />
+      
+      {/* Header */}
+      <header className="bg-white/95 backdrop-blur-sm shadow-medium border-b border-secondary-200">
+        <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center py-6">
+            <div className="flex items-center">
+              <div className="bg-gradient-to-br from-primary-600 to-primary-700 p-3 rounded-xl shadow-medium">
+                <BookOpen className="h-8 w-8 text-white" />
+              </div>
+              <div className="ml-4">
+                <h1 className="text-2xl font-bold text-secondary-900">
+                  Course AI Assistant
+                </h1>
+                <p className="text-sm text-secondary-600 font-medium">Intelligente Kursempfehlungen</p>
+              </div>
+            </div>
+            
+            {/* Header Features */}
+            <div className="hidden md:flex items-center space-x-6">
+              <div className="text-center">
+                <div className="text-lg font-bold text-primary-600">5</div>
+                <div className="text-xs text-secondary-600">Empfehlungen</div>
+              </div>
+              <div className="text-center">
+                <div className="text-lg font-bold text-success-600">∞</div>
+                <div className="text-xs text-secondary-600">Kategorien</div>
+              </div>
+              <div className="text-center">
+                <div className="text-lg font-bold text-warning-600">AI</div>
+                <div className="text-xs text-secondary-600">Powered</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content - Side by Side Layout */}
+      <main className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 h-[calc(100vh-200px)]">
+          {/* Left Side - Chat Interface */}
+          <div className="lg:col-span-1">
+            <ChatInterface onSearch={handleSearch} isSearching={isSearching} />
+          </div>
+
+          {/* Right Side - Results and Learning Rows */}
+          <div className="lg:col-span-2 overflow-y-auto">
+            {/* Welcome State */}
+            {results.length === 0 && !error && (
+              <div className="h-full flex items-center justify-center">
+                <div className="text-center max-w-4xl">
+                  {/* Hero Section */}
+                  <div className="bg-gradient-to-br from-primary-100 to-accent-100 p-8 rounded-3xl mb-8 shadow-strong border border-primary-200">
+                    <div className="flex justify-center mb-6">
+                      <div className="bg-gradient-to-br from-primary-600 to-primary-700 p-4 rounded-2xl shadow-medium">
+                        <BookOpen className="h-12 w-12 text-white" />
+                      </div>
+                    </div>
+                    <h2 className="text-4xl font-bold text-secondary-900 mb-4">
+                      Willkommen beim Course AI Assistant
+                    </h2>
+                    <p className="text-lg text-secondary-600 mb-6 max-w-2xl mx-auto">
+                      Entdecke die besten Kurse, Zertifizierungen, Bücher und Experten für deine Lernreise. 
+                      Unser KI-Assistent hilft dir dabei, die perfekten Lernressourcen zu finden.
+                    </p>
+                    
+                    {/* Feature Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                      <div className="bg-white/80 backdrop-blur-sm p-4 rounded-xl border border-primary-200">
+                        <div className="flex items-center justify-center mb-2">
+                          <div className="bg-primary-100 p-2 rounded-lg">
+                            <BookOpen className="h-5 w-5 text-primary-600" />
+                          </div>
+                        </div>
+                        <h4 className="font-semibold text-secondary-900 mb-1">Kurse</h4>
+                        <p className="text-xs text-secondary-600">Kostenlose & kostenpflichtige Optionen</p>
+                      </div>
+                      <div className="bg-white/80 backdrop-blur-sm p-4 rounded-xl border border-success-200">
+                        <div className="flex items-center justify-center mb-2">
+                          <div className="bg-success-100 p-2 rounded-lg">
+                            <Award className="h-5 w-5 text-success-600" />
+                          </div>
+                        </div>
+                        <h4 className="font-semibold text-secondary-900 mb-1">Zertifikate</h4>
+                        <p className="text-xs text-secondary-600">Anerkannte Zertifizierungen</p>
+                      </div>
+                      <div className="bg-white/80 backdrop-blur-sm p-4 rounded-xl border border-warning-200">
+                        <div className="flex items-center justify-center mb-2">
+                          <div className="bg-warning-100 p-2 rounded-lg">
+                            <Users className="h-5 w-5 text-warning-600" />
+                          </div>
+                        </div>
+                        <h4 className="font-semibold text-secondary-900 mb-1">Experten</h4>
+                        <p className="text-xs text-secondary-600">Von GitHub bis LinkedIn</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Start Section */}
+                  <div className="relative mb-6">
+                    {/* Main Container */}
+                    <div className="bg-gradient-to-br from-white via-white to-secondary-50/80 rounded-3xl shadow-strong border border-secondary-200/50 p-8 relative overflow-hidden backdrop-blur-sm">
+                      {/* Animated Background Elements */}
+                      <div className="absolute inset-0 bg-gradient-to-br from-primary-50/20 via-transparent to-accent-50/20 rounded-3xl"></div>
+                      
+                      {/* Floating Orbs */}
+                      <div className="absolute top-4 right-4 w-20 h-20 bg-gradient-to-br from-primary-200/40 to-primary-300/40 rounded-full blur-xl animate-pulse"></div>
+                      <div className="absolute bottom-4 left-4 w-16 h-16 bg-gradient-to-tr from-success-200/40 to-warning-200/40 rounded-full blur-lg animate-pulse delay-1000"></div>
+                      <div className="absolute top-1/2 right-8 w-12 h-12 bg-gradient-to-br from-accent-200/30 to-accent-300/30 rounded-full blur-md animate-pulse delay-500"></div>
+                      
+                      {/* Decorative Lines */}
+                      <div className="absolute top-0 left-0 w-full h-px bg-gradient-to-r from-transparent via-primary-200/50 to-transparent"></div>
+                      <div className="absolute bottom-0 left-0 w-full h-px bg-gradient-to-r from-transparent via-secondary-200/50 to-transparent"></div>
+                      
+                      {/* Content Container */}
+                      <div className="relative z-10">
+                      <div className="flex items-center mb-6">
+                        <div className="bg-gradient-to-br from-primary-600 to-primary-700 p-3 rounded-xl shadow-medium mr-4">
+                          <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                          </svg>
+                        </div>
+                        <div>
+                          <h3 className="text-2xl font-bold text-secondary-900">Schnellstart</h3>
+                          <p className="text-sm text-secondary-600">Beginne sofort mit deiner Lernreise</p>
+                        </div>
+                      </div>
+                      
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        {/* Beispiel-Anfragen */}
+                        <div className="bg-white/80 backdrop-blur-sm rounded-xl p-6 border border-primary-200 shadow-medium">
+                          <div className="flex items-center mb-4">
+                            <div className="bg-primary-100 p-2 rounded-lg mr-3">
+                              <svg className="h-5 w-5 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                              </svg>
+                            </div>
+                            <h4 className="text-lg font-bold text-secondary-900">Beispiel-Anfragen</h4>
+                          </div>
+                          <div className="space-y-3">
+                            <div className="bg-primary-50 border border-primary-200 rounded-lg p-3 hover:bg-primary-100 transition-colors cursor-pointer">
+                              <div className="text-sm font-medium text-primary-800">"Ich möchte Python lernen"</div>
+                              <div className="text-xs text-primary-600 mt-1">→ Kurse, Bücher & Experten</div>
+                            </div>
+                            <div className="bg-success-50 border border-success-200 rounded-lg p-3 hover:bg-success-100 transition-colors cursor-pointer">
+                              <div className="text-sm font-medium text-success-800">"DevOps Zertifizierungen"</div>
+                              <div className="text-xs text-success-600 mt-1">→ Anerkannte Zertifikate</div>
+                            </div>
+                            <div className="bg-warning-50 border border-warning-200 rounded-lg p-3 hover:bg-warning-100 transition-colors cursor-pointer">
+                              <div className="text-sm font-medium text-warning-800">"Machine Learning Bücher"</div>
+                              <div className="text-xs text-warning-600 mt-1">→ Beste Literatur</div>
+                            </div>
+                            <div className="bg-accent-50 border border-accent-200 rounded-lg p-3 hover:bg-accent-100 transition-colors cursor-pointer">
+                              <div className="text-sm font-medium text-accent-800">"React Experten auf GitHub"</div>
+                              <div className="text-xs text-accent-600 mt-1">→ Community-Leader</div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Was du bekommst */}
+                        <div className="bg-white/80 backdrop-blur-sm rounded-xl p-6 border border-success-200 shadow-medium">
+                          <div className="flex items-center mb-4">
+                            <div className="bg-success-100 p-2 rounded-lg mr-3">
+                              <svg className="h-5 w-5 text-success-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                              </svg>
+                            </div>
+                            <h4 className="text-lg font-bold text-secondary-900">Was du bekommst</h4>
+                          </div>
+                          <div className="space-y-4">
+                            <div className="flex items-start">
+                              <div className="bg-primary-100 p-1.5 rounded-lg mr-3 mt-0.5">
+                                <span className="text-xs font-bold text-primary-700">5</span>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium text-secondary-900">Empfehlungen pro Kategorie</div>
+                                <div className="text-xs text-secondary-600">Kurse, Bücher, Experten & mehr</div>
+                              </div>
+                            </div>
+                            <div className="flex items-start">
+                              <div className="bg-success-100 p-1.5 rounded-lg mr-3 mt-0.5">
+                                <svg className="h-3 w-3 text-success-600" fill="currentColor" viewBox="0 0 20 20">
+                                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                                </svg>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium text-secondary-900">Echte, funktionierende Links</div>
+                                <div className="text-xs text-secondary-600">Direkt zu den Plattformen</div>
+                              </div>
+                            </div>
+                            <div className="flex items-start">
+                              <div className="bg-warning-100 p-1.5 rounded-lg mr-3 mt-0.5">
+                                <svg className="h-3 w-3 text-warning-600" fill="currentColor" viewBox="0 0 20 20">
+                                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-8.293l-3-3a1 1 0 00-1.414 0l-3 3a1 1 0 001.414 1.414L9 9.414V13a1 1 0 102 0V9.414l1.293 1.293a1 1 0 001.414-1.414z" clipRule="evenodd" />
+                                </svg>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium text-secondary-900">Progressive Anzeige</div>
+                                <div className="text-xs text-secondary-600">Ergebnisse erscheinen sofort</div>
+                              </div>
+                            </div>
+                            <div className="flex items-start">
+                              <div className="bg-accent-100 p-1.5 rounded-lg mr-3 mt-0.5">
+                                <svg className="h-3 w-3 text-accent-600" fill="currentColor" viewBox="0 0 20 20">
+                                  <path fillRule="evenodd" d="M3 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clipRule="evenodd" />
+                                </svg>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium text-secondary-900">Mehrere Plattformen</div>
+                                <div className="text-xs text-secondary-600">GitHub, LinkedIn, YouTube & mehr</div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Category Tags */}
+                  <div className="bg-white rounded-2xl shadow-medium border border-secondary-200 p-6">
+                    <h3 className="text-lg font-bold text-secondary-900 mb-4">Beliebte Kategorien</h3>
+                    <div className="flex flex-wrap justify-center gap-3">
+                      <span className="px-4 py-2 bg-primary-100 text-primary-700 rounded-full font-medium border border-primary-200 hover:bg-primary-200 transition-colors cursor-pointer">Cybersicherheit</span>
+                      <span className="px-4 py-2 bg-accent-100 text-accent-700 rounded-full font-medium border border-accent-200 hover:bg-accent-200 transition-colors cursor-pointer">DevOps</span>
+                      <span className="px-4 py-2 bg-success-100 text-success-700 rounded-full font-medium border border-success-200 hover:bg-success-200 transition-colors cursor-pointer">Cloud Computing</span>
+                      <span className="px-4 py-2 bg-warning-100 text-warning-700 rounded-full font-medium border border-warning-200 hover:bg-warning-200 transition-colors cursor-pointer">Data Science</span>
+                      <span className="px-4 py-2 bg-secondary-100 text-secondary-700 rounded-full font-medium border border-secondary-200 hover:bg-secondary-200 transition-colors cursor-pointer">Machine Learning</span>
+                      <span className="px-4 py-2 bg-purple-100 text-purple-700 rounded-full font-medium border border-purple-200 hover:bg-purple-200 transition-colors cursor-pointer">Web Development</span>
+                      <span className="px-4 py-2 bg-indigo-100 text-indigo-700 rounded-full font-medium border border-indigo-200 hover:bg-indigo-200 transition-colors cursor-pointer">Mobile Development</span>
+                      <span className="px-4 py-2 bg-pink-100 text-pink-700 rounded-full font-medium border border-pink-200 hover:bg-pink-200 transition-colors cursor-pointer">AI & ML</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+
+            {/* Error Display */}
+            {error && (
+              <div className="h-full flex items-center justify-center">
+                <div className="bg-red-50 border-l-4 border-red-400 rounded-lg p-6 max-w-md">
+                  <div className="flex">
+                    <div className="flex-shrink-0">
+                      <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
+                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                      </svg>
+                    </div>
+                    <div className="ml-3">
+                      <h3 className="text-sm font-medium text-red-800">Fehler bei der Suche</h3>
+                      <div className="mt-2 text-sm text-red-700">
+                        <p>{error}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Results */}
+            {results.length > 0 && (
+              <div className="h-full overflow-y-auto">
+                        {/* Courses Section */}
+                        {results.find(r => r.component_type === 'CourseCard') && (
+                          <div className="bg-white rounded-xl shadow-lg border border-secondary-200 p-6 mb-8">
+                            <div className="flex items-center mb-6">
+                              <div className="bg-gradient-to-br from-primary-100 to-primary-200 p-3 rounded-xl mr-4 shadow-medium">
+                                <BookOpen className="h-6 w-6 text-primary-700" />
+                              </div>
+                              <div>
+                                <h3 className="text-xl font-bold text-secondary-900">Empfohlene Kurse</h3>
+                                <p className="text-sm text-secondary-600 font-medium">Die besten kostenlosen und kostenpflichtigen Optionen</p>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                      {results.find(r => r.component_type === 'CourseCard')?.data.map((course: any, courseIndex: number) => (
+                                <CourseCard key={courseIndex} course={course} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Certificates Section */}
+                {results.find(r => r.component_type === 'CertificateCard') && (
+                  <div className="bg-white rounded-xl shadow-lg border border-secondary-200 p-6 mb-8">
+                    <div className="flex items-center mb-6">
+                      <div className="bg-gradient-to-br from-success-100 to-success-200 p-3 rounded-xl mr-4 shadow-medium">
+                        <Award className="h-6 w-6 text-success-700" />
+                      </div>
+                      <div>
+                        <h3 className="text-xl font-bold text-secondary-900">Empfohlene Zertifizierungen</h3>
+                        <p className="text-sm text-secondary-600 font-medium">Anerkannte Zertifizierungen</p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                      {results.find(r => r.component_type === 'CertificateCard')?.data.map((certificate: any, certIndex: number) => (
+                        <CertificateCard key={certIndex} certificate={certificate} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                        {/* Books Section */}
+                        {results.find(r => r.component_type === 'ArticleBookCard') && (
+                          <div className="bg-white rounded-xl shadow-lg border border-secondary-200 p-6 mb-8">
+                            <div className="flex items-center mb-6">
+                              <div className="bg-gradient-to-br from-warning-100 to-warning-200 p-3 rounded-xl mr-4 shadow-medium">
+                                <BookOpen className="h-6 w-6 text-warning-700" />
+                              </div>
+                              <div>
+                                <h3 className="text-xl font-bold text-secondary-900">Empfohlene Bücher & Artikel</h3>
+                                <p className="text-sm text-secondary-600 font-medium">Die besten kostenlosen und kostenpflichtigen Bücher</p>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                              {results.find(r => r.component_type === 'ArticleBookCard')?.data.map((book: any, bookIndex: number) => (
+                                <ArticleBookCard key={bookIndex} item={book} />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* YouTube Channels Section */}
+                        {results.find(r => r.component_type === 'YouTubeChannelCard') && (
+                          <div className="bg-white rounded-xl shadow-lg border border-secondary-200 p-6 mb-8">
+                            <div className="flex items-center mb-6">
+                              <div className="bg-gradient-to-br from-danger-100 to-danger-200 p-3 rounded-xl mr-4 shadow-medium">
+                                <svg className="h-6 w-6 text-danger-700" viewBox="0 0 24 24" fill="currentColor">
+                                  <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+                                </svg>
+                              </div>
+                              <div>
+                                <h3 className="text-xl font-bold text-secondary-900">Empfohlene YouTube Kanäle</h3>
+                                <p className="text-sm text-secondary-600 font-medium">Basierend auf deiner Anfrage</p>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                              {results.find(r => r.component_type === 'YouTubeChannelCard')?.data.map((channel: any, channelIndex: number) => (
+                                <YouTubeChannelCard key={channelIndex} channel={channel} />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Influencers Section */}
+                        {results.find(r => r.component_type === 'InfluencerCard') && (
+                          <div className="bg-white rounded-xl shadow-lg border border-secondary-200 p-6 mb-8">
+                            <div className="flex items-center mb-6">
+                              <div className="bg-gradient-to-br from-accent-100 to-accent-200 p-3 rounded-xl mr-4 shadow-medium">
+                                <Users className="h-6 w-6 text-accent-700" />
+                              </div>
+                              <div>
+                                <h3 className="text-xl font-bold text-secondary-900">Empfohlene Experten & Influencer</h3>
+                                <p className="text-sm text-secondary-600 font-medium">Die besten Experten zum Folgen</p>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                              {results.find(r => r.component_type === 'InfluencerCard')?.data.map((influencer: any, influencerIndex: number) => (
+                                <InfluencerCard key={influencerIndex} influencer={influencer} />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Comparison Table */}
+                        {results.find(r => r.component_type === 'ComparisonTable') && (
+                          <div className="bg-white rounded-xl shadow-lg border border-gray-100 p-6">
+                            <div className="flex items-center mb-6">
+                              <div className="bg-purple-100 p-2 rounded-lg mr-3">
+                                <Star className="h-6 w-6 text-purple-600" />
+                              </div>
+                              <div>
+                                <h3 className="text-xl font-bold text-gray-900">Detaillierter Vergleich</h3>
+                                <p className="text-sm text-gray-600">Vergleiche alle Optionen auf einen Blick</p>
+                              </div>
+                            </div>
+                            <ComparisonTable data={results.find(r => r.component_type === 'ComparisonTable')?.data || []} />
+                          </div>
+                        )}
+              </div>
+            )}
+
+          </div>
+        </div>
+      </main>
+    </div>
+  )
+}
